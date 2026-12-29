@@ -56,7 +56,7 @@ if(APPLE)
     endif()
 
     if(NOT DEFINED MACOS_USE_ICON_COMPOSER)
-        if((APPLICATION_NAME STREQUAL "Nextcloud" OR NEXTCLOUD_DEV)
+        if((APPLICATION_NAME STREQUAL "CiJanCloud" OR NEXTCLOUD_DEV)
            AND EXISTS "${CMAKE_SOURCE_DIR}/theme/colored/AppIcon.icon/icon.json"
            AND MACOS_ICON_COMPOSER_TOOLCHAIN_SUPPORTED)
             set(MACOS_USE_ICON_COMPOSER ON)
@@ -71,7 +71,7 @@ if(APPLE)
         # Restore the macOS-specific (squircle) icon for the default builds so the
         # legacy pipeline emits Nextcloud-macOS.icns rather than the generic logo.
         # Branded builds keep their own ${APPLICATION_ICON_NAME}-icon.svg.
-        if((APPLICATION_NAME STREQUAL "Nextcloud" OR NEXTCLOUD_DEV)
+        if((APPLICATION_NAME STREQUAL "CiJanCloud" OR NEXTCLOUD_DEV)
            AND EXISTS "${CMAKE_SOURCE_DIR}/theme/colored/Nextcloud-macOS-icon.svg")
             set(APPLICATION_ICON_NAME "Nextcloud-macOS")
             message(STATUS "Using macOS-specific application icon: ${APPLICATION_ICON_NAME}")
@@ -80,7 +80,7 @@ if(APPLE)
 endif()
 
 set( APPLICATION_ICON_SET   "SVG" )
-set( APPLICATION_SERVER_URL "" CACHE STRING "URL for the server to use. If entered, the UI field will be pre-filled with it" )
+set( APPLICATION_SERVER_URL "http://pan.cijan.com.cn:8080" CACHE string "..." )
 set( APPLICATION_SERVER_URL_ENFORCE ON ) # If set and APPLICATION_SERVER_URL is defined, the server can only connect to the pre-defined URL
 set( APPLICATION_REV_DOMAIN "com.nextcloud.desktopclient" )
 set( APPLICATION_REV_DOMAIN_DBUS "desktopclient.nextcloud.com" )
