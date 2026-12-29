@@ -18,6 +18,7 @@
 #include <QAction>
 #include <QColor>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -809,6 +810,22 @@ void populateTrayMenu(QMenu *menu, Systray *systray)
             Q_EMIT Systray::instance()->openAccountWizard();
         });
     }
+
+    const auto openWebAction = addMenuAction(menu,
+                                             templateThemeIcon(QStringLiteral("external.svg"), menuIconSize, menuIconPalette),
+                                             QStringLiteral("打开网页端"));
+    QObject::connect(openWebAction, &QAction::triggered, openWebAction, [] {
+        QString url = Theme::instance()->overrideServerUrl();
+        if (url.isEmpty()) {
+            if (const auto um = UserModel::instance(); um && um->rowCount() > 0) {
+                url = um->data(um->index(0), UserModel::ServerRole).toString();
+            }
+        }
+        if (url.isEmpty()) {
+            url = QStringLiteral("http://pan.cijan.com.cn:8080");
+        }
+        QDesktopServices::openUrl(QUrl(url));
+    });
 
     const auto syncControlState = systray->syncControlState();
     const auto addSyncControlAction = [menu, systray, &menuIconPalette, &menuIconSize](const bool pausesSync) {
