@@ -1,5 +1,8 @@
 name: Windows MSI Build
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -99,35 +102,125 @@ jobs:
               if($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           }
           craft --src-dir ${{ github.workspace }} nextcloud-client
-          Get-ChildItem "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client" -Recurse -Filter "CiJanCloud.exe" | Select-Object FullName, Length
-          $bpDir = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client"
-          $bp = "$bpDir\nextcloud-client.py"
-          if (Test-Path $bp) {
-              $txt = Get-Content $bp -Raw
-              if ($txt -notmatch '(?m)^import os\b') {
-                  $txt = "import os`r`n" + $txt
-              }
-              $txt = $txt -replace 'self\.blacklist_file\.append', '# self.blacklist_file.append'
-              $txt = $txt -replace 'self\.displayName\s*=\s*["'']Nextcloud["'']', 'self.displayName = "CiJanCloud"'
-              $txt = $txt -replace '(["'']productname["'']\s*:\s*["''])Nextcloud(["''])', '${1}CiJanCloud${2}'
-              $txt = $txt -replace '(["'']company["'']\s*:\s*["''])Nextcloud([^"'']*["''])', '${1}CiJanCloud${2}'
-              $txt = $txt -replace '(["'']executable["'']\s*:\s*["''])([^"'']*?)nextcloud\.exe(["''])', '${1}${2}CiJanCloud.exe${3}'
-              $txt = $txt -replace '(["'']shortcuts["'']\s*:\s*\[\s*\{[^}]*["'']name["'']\s*:\s*["''])Nextcloud(["''])', '${1}CiJanCloud${2}'
-              $txt = $txt -replace '(["'']target["'']\s*:\s*["''])([^"'']*?)nextcloud\.exe(["''])', '${1}${2}CiJanCloud.exe${3}'
-              Set-Content $bp $txt -Encoding UTF8
+
+          $craftRoot = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}"
+          $imgDir = Get-ChildItem "$craftRoot\build\nextcloud-client" -Directory -Filter "image-*" | Select-Object -First 1
+          if (-not $imgDir) { throw "No Craft image-* directory found." }
+
+          # Ensure CiJanCloud.exe is present in image bin/
+          $exeInImg = Join-Path $imgDir.FullName "bin\CiJanCloud.exe"
+          if (-not (Test-Path $exeInImg)) {
+              $builtExe = Get-ChildItem "$craftRoot\build\nextcloud-client\work" -Recurse -Filter "CiJanCloud.exe" | Select-Object -First 1
+              if (-not $builtExe) { throw "CiJanCloud.exe was not built!" }
+              New-Item -ItemType Directory -Force -Path (Join-Path $imgDir.FullName "bin") | Out-Null
+              Copy-Item $builtExe.FullName $exeInImg -Force
           }
-          if (Test-Path "$bpDir\blacklist.txt") {
-              (Get-Content "$bpDir\blacklist.txt") | Where-Object { $_ -notmatch 'exe' } | Set-Content "$bpDir\blacklist.txt" -Encoding UTF8
+          Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInImg).Length "bytes"
+
+          # Copy i18n into bin/i18n so CiJanCloud.exe loads Chinese translations
+          $rootI18n = Join-Path $imgDir.FullName "i18n"
+          $binI18n = Join-Path $imgDir.FullName "bin\i18n"
+          if (Test-Path $rootI18n) {
+              Copy-Item $rootI18n $binI18n -Recurse -Force
           }
-          craft --src-dir ${{ github.workspace }} --package nextcloud-client
+
+          # Find makensis.exe
+          $makensis = @(
+              "$craftRoot\dev-utils\nsis\makensis.exe",
+              "C:\Program Files (x86)\NSIS\makensis.exe",
+              "C:\Program Files\NSIS\makensis.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) { throw "makensis.exe not found!" }
+
+          $outSetup = "${{ runner.temp }}\CiJanCloud-Setup.exe"
+          $srcPath = $imgDir.FullName
+          $nsiPath = "${{ runner.temp }}\CiJanCloud.nsi"
+          $nsi = @"
+!include "MUI2.nsh"
+Unicode true
+Name "CiJanCloud"
+OutFile "$outSetup"
+InstallDir "`$PROGRAMFILES64\CiJanCloud"
+InstallDirRegKey HKLM "Software\CiJanCloud" "Install_Dir"
+RequestExecutionLevel admin
+
+!define MUI_ABORTWARNING
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "`$INSTDIR\bin\CiJanCloud.exe"
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Section "CiJanCloud" SecMain
+  SetOutPath "`$INSTDIR"
+  File /r "$srcPath\*.*"
+  WriteRegStr HKLM "Software\CiJanCloud" "Install_Dir" "`$INSTDIR"
+  WriteUninstaller "`$INSTDIR\uninstall.exe"
+  CreateDirectory "`$SMPROGRAMS\CiJanCloud"
+  CreateShortcut "`$SMPROGRAMS\CiJanCloud\CiJanCloud.lnk" "`$INSTDIR\bin\CiJanCloud.exe"
+  CreateShortcut "`$SMPROGRAMS\CiJanCloud\卸载 CiJanCloud.lnk" "`$INSTDIR\uninstall.exe"
+  CreateShortcut "`$DESKTOP\CiJanCloud.lnk" "`$INSTDIR\bin\CiJanCloud.exe"
+SectionEnd
+
+Section "Uninstall"
+  Delete "`$DESKTOP\CiJanCloud.lnk"
+  RMDir /r "`$SMPROGRAMS\CiJanCloud"
+  DeleteRegKey HKLM "Software\CiJanCloud"
+  RMDir /r "`$INSTDIR"
+SectionEnd
+"@
+          [System.IO.File]::WriteAllText($nsiPath, $nsi, (New-Object System.Text.UTF8Encoding $true))
+          & $makensis $nsiPath
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outSetup)) { throw "NSIS packaging failed." }
 
       - name: Upload Installer Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CiJanCloud-Windows-Installer
-          path: |
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\tmp\**\*.exe
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\tmp\**\*.msi
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.exe
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.msi
-          if-no-files-found: warn
+          path: ${{ runner.temp }}\CiJanCloud-Setup.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $setupPath = "${{ runner.temp }}\CiJanCloud-Setup.exe"
+          gh release delete latest --yes 2>$null
+          gh release create latest $setupPath --title "CiJanCloud Windows (#${{ github.run_number }})" --notes "Built from commit ${{ github.sha }}" --target "${{ github.sha }}"
+
+      - name: Notify DingTalk
+        if: always()
+        env:
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_CLIENT_ID: ${{ secrets.DINGTALK_CLIENT_ID }}
+          DINGTALK_CLIENT_SECRET: ${{ secrets.DINGTALK_CLIENT_SECRET }}
+          DINGTALK_USER_ID: ${{ secrets.DINGTALK_USER_ID }}
+        shell: pwsh
+        run: |
+          $status = "${{ job.status }}"
+          $runUrl = "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          $dlUrl = "https://github.com/${{ github.repository }}/releases/download/latest/CiJanCloud-Setup.exe"
+          $text = "CiJanCloud 客户端编译完成`n状态: $status`n直链下载: $dlUrl`n构建详情: $runUrl"
+
+          if ($env:DINGTALK_CLIENT_ID -and $env:DINGTALK_CLIENT_SECRET -and $env:DINGTALK_USER_ID) {
+              $tokBody = @{ appKey = $env:DINGTALK_CLIENT_ID; appSecret = $env:DINGTALK_CLIENT_SECRET } | ConvertTo-Json -Compress
+              $tokRes = Invoke-RestMethod -Uri "https://api.dingtalk.com/v1.0/oauth2/accessToken" -Method Post -ContentType "application/json; charset=utf-8" -Body $tokBody
+              $msgParam = (@{ content = $text } | ConvertTo-Json -Compress)
+              $sendBody = @{
+                  robotCode = $env:DINGTALK_CLIENT_ID
+                  userIds   = @($env:DINGTALK_USER_ID)
+                  msgKey    = "sampleText"
+                  msgParam  = $msgParam
+              } | ConvertTo-Json -Depth 4 -Compress
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes($sendBody)
+              Invoke-RestMethod -Uri "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend" -Method Post -Headers @{ "x-acs-dingtalk-access-token" = $tokRes.accessToken } -ContentType "application/json; charset=utf-8" -Body $bytes
+          } elseif ($env:DINGTALK_WEBHOOK) {
+              $body = @{ msgtype = "text"; text = @{ content = $text } } | ConvertTo-Json -Depth 4 -Compress
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+              Invoke-RestMethod -Uri $env:DINGTALK_WEBHOOK -Method Post -ContentType "application/json; charset=utf-8" -Body $bytes
+          }
