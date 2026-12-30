@@ -115,15 +115,14 @@ jobs:
 
           craft --package --src-dir ${{ github.workspace }} nextcloud-client
 
-          $archivePkg = @(
-              Get-ChildItem "$craftRoot\tmp" -Filter "nextcloud-client*.7z" -ErrorAction SilentlyContinue
-              Get-ChildItem "$craftRoot\build\nextcloud-client" -Recurse -Filter "*.7z" -ErrorAction SilentlyContinue
-              Get-ChildItem "$craftRoot\tmp" -Filter "nextcloud-client*.exe" -ErrorAction SilentlyContinue
-          ) | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $archivePkg = Get-ChildItem "$craftRoot\tmp" -Filter "nextcloud-client*.7z" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $archivePkg) {
+              $archivePkg = Get-ChildItem "$craftRoot\build\nextcloud-client" -Recurse -Filter "*.7z" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          }
           if (-not $archivePkg) {
               Write-Host "=== $craftRoot\tmp ==="
-              Get-ChildItem "$craftRoot\tmp" -ErrorAction SilentlyContinue | Format-Table Name, Length
-              throw "No Craft package (*.7z / *.exe) found."
+              Get-ChildItem "$craftRoot\tmp" -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+              throw "No Craft *.7z package found."
           }
           Write-Host "Using Craft package:" $archivePkg.FullName
 
@@ -235,6 +234,7 @@ jobs:
         run: |
           $setupPath = "${{ runner.temp }}\CiJanCloud-Setup.exe"
           gh release delete latest --cleanup-tag --yes 2>$null
+          $global:LASTEXITCODE = 0
           gh release create latest $setupPath --title "CiJanCloud Windows (#${{ github.run_number }})" --notes "Built from commit ${{ github.sha }}" --target "${{ github.sha }}"
 
       - name: Notify DingTalk
