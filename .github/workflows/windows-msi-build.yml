@@ -99,12 +99,30 @@ jobs:
               if($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           }
           craft --src-dir ${{ github.workspace }} nextcloud-client
-          $bp = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client\nextcloud-client.py"
+          $bpDir = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client"
+          $bp = "$bpDir\nextcloud-client.py"
           if (Test-Path $bp) {
               $txt = Get-Content $bp -Raw
               if ($txt -notmatch '(?m)^import os\b') {
-                  "import os`r`n" + $txt | Set-Content $bp -Encoding UTF8
+                  $txt = "import os`r`n" + $txt
               }
+              $txt = $txt -replace 'self\.displayName\s*=\s*["'']Nextcloud["'']', 'self.displayName = "CiJanCloud"'
+              $txt = $txt -replace '(["'']productname["'']\s*:\s*["''])Nextcloud(["''])', '${1}CiJanCloud${2}'
+              $txt = $txt -replace '(["'']company["'']\s*:\s*["''])Nextcloud([^"'']*["''])', '${1}CiJanCloud${2}'
+              $txt = $txt -replace '(["'']executable["'']\s*:\s*["''])([^"'']*?)nextcloud\.exe(["''])', '${1}${2}CiJanCloud.exe${3}'
+              $txt = $txt -replace '(["'']shortcuts["'']\s*:\s*\[\s*\{[^}]*["'']name["'']\s*:\s*["''])Nextcloud(["''])', '${1}CiJanCloud${2}'
+              $txt = $txt -replace '(["'']target["'']\s*:\s*["''])([^"'']*?)nextcloud\.exe(["''])', '${1}${2}CiJanCloud.exe${3}'
+              Set-Content $bp $txt -Encoding UTF8
+          }
+          foreach ($lst in @("$bpDir\blacklist.txt", "$bpDir\whitelist.txt")) {
+              if (Test-Path $lst) {
+                  $ltxt = Get-Content $lst -Raw
+                  $ltxt = $ltxt -replace 'nextcloud\.exe', 'CiJanCloud.exe'
+                  Set-Content $lst $ltxt -Encoding UTF8
+              }
+          }
+          if (Test-Path "$bpDir\whitelist.txt") {
+              Add-Content "$bpDir\whitelist.txt" "`r`nbin\\CiJanCloud\.exe" -Encoding UTF8
           }
           craft --src-dir ${{ github.workspace }} --package nextcloud-client
 
@@ -113,6 +131,6 @@ jobs:
         with:
           name: CiJanCloud-Windows-Installer
           path: |
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\tmp\**\*
-            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*
+            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.exe
+            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.msi
           if-no-files-found: warn
