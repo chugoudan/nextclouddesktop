@@ -135,43 +135,44 @@ jobs:
           $outSetup = "${{ runner.temp }}\CiJanCloud-Setup.exe"
           $srcPath = $imgDir.FullName
           $nsiPath = "${{ runner.temp }}\CiJanCloud.nsi"
-          $nsi = @"
-!include "MUI2.nsh"
-Unicode true
-Name "CiJanCloud"
-OutFile "$outSetup"
-InstallDir "`$PROGRAMFILES64\CiJanCloud"
-InstallDirRegKey HKLM "Software\CiJanCloud" "Install_Dir"
-RequestExecutionLevel admin
-
-!define MUI_ABORTWARNING
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "`$INSTDIR\bin\CiJanCloud.exe"
-!insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "SimpChinese"
-
-Section "CiJanCloud" SecMain
-  SetOutPath "`$INSTDIR"
-  File /r "$srcPath\*.*"
-  WriteRegStr HKLM "Software\CiJanCloud" "Install_Dir" "`$INSTDIR"
-  WriteUninstaller "`$INSTDIR\uninstall.exe"
-  CreateDirectory "`$SMPROGRAMS\CiJanCloud"
-  CreateShortcut "`$SMPROGRAMS\CiJanCloud\CiJanCloud.lnk" "`$INSTDIR\bin\CiJanCloud.exe"
-  CreateShortcut "`$SMPROGRAMS\CiJanCloud\卸载 CiJanCloud.lnk" "`$INSTDIR\uninstall.exe"
-  CreateShortcut "`$DESKTOP\CiJanCloud.lnk" "`$INSTDIR\bin\CiJanCloud.exe"
-SectionEnd
-
-Section "Uninstall"
-  Delete "`$DESKTOP\CiJanCloud.lnk"
-  RMDir /r "`$SMPROGRAMS\CiJanCloud"
-  DeleteRegKey HKLM "Software\CiJanCloud"
-  RMDir /r "`$INSTDIR"
-SectionEnd
-"@
+          $nsiLines = @(
+              '!include "MUI2.nsh"',
+              'Unicode true',
+              'Name "CiJanCloud"',
+              "OutFile `"$outSetup`"",
+              'InstallDir "$PROGRAMFILES64\CiJanCloud"',
+              'InstallDirRegKey HKLM "Software\CiJanCloud" "Install_Dir"',
+              'RequestExecutionLevel admin',
+              '',
+              '!define MUI_ABORTWARNING',
+              '!insertmacro MUI_PAGE_WELCOME',
+              '!insertmacro MUI_PAGE_DIRECTORY',
+              '!insertmacro MUI_PAGE_INSTFILES',
+              '!define MUI_FINISHPAGE_RUN "$INSTDIR\bin\CiJanCloud.exe"',
+              '!insertmacro MUI_PAGE_FINISH',
+              '!insertmacro MUI_UNPAGE_CONFIRM',
+              '!insertmacro MUI_UNPAGE_INSTFILES',
+              '!insertmacro MUI_LANGUAGE "SimpChinese"',
+              '',
+              'Section "CiJanCloud" SecMain',
+              '  SetOutPath "$INSTDIR"',
+              "  File /r `"$srcPath\*.*`"",
+              '  WriteRegStr HKLM "Software\CiJanCloud" "Install_Dir" "$INSTDIR"',
+              '  WriteUninstaller "$INSTDIR\uninstall.exe"',
+              '  CreateDirectory "$SMPROGRAMS\CiJanCloud"',
+              '  CreateShortcut "$SMPROGRAMS\CiJanCloud\CiJanCloud.lnk" "$INSTDIR\bin\CiJanCloud.exe"',
+              '  CreateShortcut "$SMPROGRAMS\CiJanCloud\卸载 CiJanCloud.lnk" "$INSTDIR\uninstall.exe"',
+              '  CreateShortcut "$DESKTOP\CiJanCloud.lnk" "$INSTDIR\bin\CiJanCloud.exe"',
+              'SectionEnd',
+              '',
+              'Section "Uninstall"',
+              '  Delete "$DESKTOP\CiJanCloud.lnk"',
+              '  RMDir /r "$SMPROGRAMS\CiJanCloud"',
+              '  DeleteRegKey HKLM "Software\CiJanCloud"',
+              '  RMDir /r "$INSTDIR"',
+              'SectionEnd'
+          )
+          $nsi = $nsiLines -join "`r`n"
           [System.IO.File]::WriteAllText($nsiPath, $nsi, (New-Object System.Text.UTF8Encoding $true))
           & $makensis $nsiPath
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outSetup)) { throw "NSIS packaging failed." }
