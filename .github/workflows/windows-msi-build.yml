@@ -131,6 +131,8 @@ jobs:
         with:
           name: CiJanCloud-Windows-Installer
           path: |
+            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\tmp\**\*.exe
+            ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\tmp\**\*.msi
             ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.exe
             ${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client\archive\**\*.msi
           if-no-files-found: warn
