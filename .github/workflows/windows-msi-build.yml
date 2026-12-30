@@ -115,8 +115,17 @@ jobs:
 
           craft --package --src-dir ${{ github.workspace }} nextcloud-client
 
-          $archivePkg = Get-ChildItem "$craftRoot\build\nextcloud-client\archive" -Recurse -Filter "*.7z" | Select-Object -First 1
-          if (-not $archivePkg) { throw "No Craft archive *.7z package found." }
+          $archivePkg = @(
+              Get-ChildItem "$craftRoot\tmp" -Filter "nextcloud-client*.7z" -ErrorAction SilentlyContinue
+              Get-ChildItem "$craftRoot\build\nextcloud-client" -Recurse -Filter "*.7z" -ErrorAction SilentlyContinue
+              Get-ChildItem "$craftRoot\tmp" -Filter "nextcloud-client*.exe" -ErrorAction SilentlyContinue
+          ) | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $archivePkg) {
+              Write-Host "=== $craftRoot\tmp ==="
+              Get-ChildItem "$craftRoot\tmp" -ErrorAction SilentlyContinue | Format-Table Name, Length
+              throw "No Craft package (*.7z / *.exe) found."
+          }
+          Write-Host "Using Craft package:" $archivePkg.FullName
 
           $stageDir = "${{ runner.temp }}\stage"
           if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
@@ -131,10 +140,17 @@ jobs:
           & $sevenZip x $archivePkg.FullName "-o$stageDir" -y | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "7z extract failed." }
 
-          # Verify CiJanCloud.exe is present in stage\bin
+          # Locate actual root containing bin\CiJanCloud.exe (handles optional top-level folder in archive)
+          $pluginsDir = Join-Path $stageDir '$PLUGINSDIR'
+          if (Test-Path $pluginsDir) { Remove-Item $pluginsDir -Recurse -Force }
           $exeInStage = Join-Path $stageDir "bin\CiJanCloud.exe"
-          if (-not (Test-Path $exeInStage)) { throw "CiJanCloud.exe not found in extracted package!" }
-          Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInStage).Length "bytes"
+          if (-not (Test-Path $exeInStage)) {
+              $foundExe = Get-ChildItem $stageDir -Recurse -Filter "CiJanCloud.exe" | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+              if (-not $foundExe) { throw "CiJanCloud.exe not found in extracted package!" }
+              $stageDir = $foundExe.Directory.Parent.FullName
+              $exeInStage = $foundExe.FullName
+          }
+          Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInStage).Length "bytes (root: $stageDir)"
 
           # Remove unrelated dev/tool .exe files from bin/
           $keepExes = @("CiJanCloud.exe", "CiJanCloudcmd.exe", "QtWebEngineProcess.exe")
@@ -218,7 +234,7 @@ jobs:
         shell: pwsh
         run: |
           $setupPath = "${{ runner.temp }}\CiJanCloud-Setup.exe"
-          gh release delete latest --yes 2>$null
+          gh release delete latest --cleanup-tag --yes 2>$null
           gh release create latest $setupPath --title "CiJanCloud Windows (#${{ github.run_number }})" --notes "Built from commit ${{ github.sha }}" --target "${{ github.sha }}"
 
       - name: Notify DingTalk
