@@ -102,24 +102,41 @@ jobs:
               if($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           }
           craft --src-dir ${{ github.workspace }} nextcloud-client
+          craft --package --src-dir ${{ github.workspace }} nextcloud-client
 
           $craftRoot = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}"
-          $imgDir = Get-ChildItem "$craftRoot\build\nextcloud-client" -Directory -Filter "image-*" | Select-Object -First 1
-          if (-not $imgDir) { throw "No Craft image-* directory found." }
+          $archivePkg = Get-ChildItem "$craftRoot\build\nextcloud-client\archive" -Recurse -Filter "*.7z" | Select-Object -First 1
+          if (-not $archivePkg) { throw "No Craft archive *.7z package found." }
 
-          # Ensure CiJanCloud.exe is present in image bin/
-          $exeInImg = Join-Path $imgDir.FullName "bin\CiJanCloud.exe"
-          if (-not (Test-Path $exeInImg)) {
-              $builtExe = Get-ChildItem "$craftRoot\build\nextcloud-client\work" -Recurse -Filter "CiJanCloud.exe" | Select-Object -First 1
-              if (-not $builtExe) { throw "CiJanCloud.exe was not built!" }
-              New-Item -ItemType Directory -Force -Path (Join-Path $imgDir.FullName "bin") | Out-Null
-              Copy-Item $builtExe.FullName $exeInImg -Force
-          }
-          Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInImg).Length "bytes"
+          $stageDir = "${{ runner.temp }}\stage"
+          if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          $sevenZip = @(
+              "$craftRoot\dev-utils\bin\7za.exe",
+              "$craftRoot\dev-utils\bin\7z.exe",
+              "C:\Program Files\7-Zip\7z.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $sevenZip) { throw "7z/7za not found!" }
+          & $sevenZip x $archivePkg.FullName "-o$stageDir" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extract failed." }
+
+          # Verify CiJanCloud.exe is present in stage\bin
+          $exeInStage = Join-Path $stageDir "bin\CiJanCloud.exe"
+          if (-not (Test-Path $exeInStage)) { throw "CiJanCloud.exe not found in extracted package!" }
+          Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInStage).Length "bytes"
+
+          # Remove unrelated dev/tool .exe files from bin/
+          $keepExes = @("CiJanCloud.exe", "CiJanCloudcmd.exe", "QtWebEngineProcess.exe")
+          Get-ChildItem (Join-Path $stageDir "bin") -Filter "*.exe" | Where-Object {
+              $keepExes -notcontains $_.Name
+          } | Remove-Item -Force
+          $oldUninst = Join-Path $stageDir "uninstall.exe"
+          if (Test-Path $oldUninst) { Remove-Item $oldUninst -Force }
 
           # Copy i18n into bin/i18n so CiJanCloud.exe loads Chinese translations
-          $rootI18n = Join-Path $imgDir.FullName "i18n"
-          $binI18n = Join-Path $imgDir.FullName "bin\i18n"
+          $rootI18n = Join-Path $stageDir "i18n"
+          $binI18n = Join-Path $stageDir "bin\i18n"
           if (Test-Path $rootI18n) {
               Copy-Item $rootI18n $binI18n -Recurse -Force
           }
@@ -133,7 +150,7 @@ jobs:
           if (-not $makensis) { throw "makensis.exe not found!" }
 
           $outSetup = "${{ runner.temp }}\CiJanCloud-Setup.exe"
-          $srcPath = $imgDir.FullName
+          $srcPath = $stageDir
           $nsiPath = "${{ runner.temp }}\CiJanCloud.nsi"
           $nsiLines = @(
               '!include "MUI2.nsh"',
@@ -200,18 +217,44 @@ jobs:
           DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
           DINGTALK_CLIENT_ID: ${{ secrets.DINGTALK_CLIENT_ID }}
           DINGTALK_CLIENT_SECRET: ${{ secrets.DINGTALK_CLIENT_SECRET }}
+          DINGTALK_AGENT_ID: ${{ secrets.DINGTALK_AGENT_ID }}
           DINGTALK_USER_ID: ${{ secrets.DINGTALK_USER_ID }}
         shell: pwsh
         run: |
           $status = "${{ job.status }}"
           $runUrl = "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           $dlUrl = "https://github.com/${{ github.repository }}/releases/download/latest/CiJanCloud-Setup.exe"
-          $text = "CiJanCloud 客户端编译完成`n状态: $status`n直链下载: $dlUrl`n构建详情: $runUrl"
+          $fastUrl = "https://ghfast.top/$dlUrl"
+          $mdText = "### CiJanCloud 客户端编译通知`n`n- **状态**: $status`n- **国内加速下载**: [点击下载 CiJanCloud-Setup.exe]($fastUrl)`n- **GitHub 直链**: $dlUrl`n- **构建详情**: [查看运行日志]($runUrl)"
+          $plainText = "CiJanCloud 客户端编译完成`n状态: $status`n国内加速下载: $fastUrl`nGitHub 直链: $dlUrl`n构建详情: $runUrl"
 
-          if ($env:DINGTALK_CLIENT_ID -and $env:DINGTALK_CLIENT_SECRET -and $env:DINGTALK_USER_ID) {
+          if ($env:DINGTALK_CLIENT_ID -and $env:DINGTALK_CLIENT_SECRET -and $env:DINGTALK_AGENT_ID -and $env:DINGTALK_USER_ID) {
+              $tokUrl = "https://oapi.dingtalk.com/gettoken?appkey=$([uri]::EscapeDataString($env:DINGTALK_CLIENT_ID))&appsecret=$([uri]::EscapeDataString($env:DINGTALK_CLIENT_SECRET))"
+              $tokRes = Invoke-RestMethod -Uri $tokUrl -Method Get
+              if ($tokRes.errcode -ne 0 -or -not $tokRes.access_token) {
+                  throw "获取钉钉 access_token 失败: $($tokRes.errcode) $($tokRes.errmsg)"
+              }
+              $sendBody = @{
+                  agent_id    = [int64]$env:DINGTALK_AGENT_ID
+                  userid_list = $env:DINGTALK_USER_ID
+                  msg         = @{
+                      msgtype  = "markdown"
+                      markdown = @{
+                          title = "CiJanCloud 编译完成 ($status)"
+                          text  = $mdText
+                      }
+                  }
+              } | ConvertTo-Json -Depth 5 -Compress
+              $bytes = [System.Text.Encoding]::UTF8.GetBytes($sendBody)
+              $res = Invoke-RestMethod -Uri "https://oapi.dingtalk.com/topapi/message/corpconversation/asyncsend_v2?access_token=$($tokRes.access_token)" -Method Post -ContentType "application/json; charset=utf-8" -Body $bytes
+              if ($res.errcode -ne 0) {
+                  throw "钉钉工作通知发送失败: $($res.errcode) $($res.errmsg)"
+              }
+              Write-Host "DingTalk worknotify sent, task_id=$($res.task_id)"
+          } elseif ($env:DINGTALK_CLIENT_ID -and $env:DINGTALK_CLIENT_SECRET -and $env:DINGTALK_USER_ID) {
               $tokBody = @{ appKey = $env:DINGTALK_CLIENT_ID; appSecret = $env:DINGTALK_CLIENT_SECRET } | ConvertTo-Json -Compress
               $tokRes = Invoke-RestMethod -Uri "https://api.dingtalk.com/v1.0/oauth2/accessToken" -Method Post -ContentType "application/json; charset=utf-8" -Body $tokBody
-              $msgParam = (@{ content = $text } | ConvertTo-Json -Compress)
+              $msgParam = (@{ content = $plainText } | ConvertTo-Json -Compress)
               $sendBody = @{
                   robotCode = $env:DINGTALK_CLIENT_ID
                   userIds   = @($env:DINGTALK_USER_ID)
@@ -221,7 +264,7 @@ jobs:
               $bytes = [System.Text.Encoding]::UTF8.GetBytes($sendBody)
               Invoke-RestMethod -Uri "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend" -Method Post -Headers @{ "x-acs-dingtalk-access-token" = $tokRes.accessToken } -ContentType "application/json; charset=utf-8" -Body $bytes
           } elseif ($env:DINGTALK_WEBHOOK) {
-              $body = @{ msgtype = "text"; text = @{ content = $text } } | ConvertTo-Json -Depth 4 -Compress
+              $body = @{ msgtype = "text"; text = @{ content = $plainText } } | ConvertTo-Json -Depth 4 -Compress
               $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
               Invoke-RestMethod -Uri $env:DINGTALK_WEBHOOK -Method Post -ContentType "application/json; charset=utf-8" -Body $bytes
           }
