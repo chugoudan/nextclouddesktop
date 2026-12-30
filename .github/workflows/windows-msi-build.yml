@@ -99,6 +99,7 @@ jobs:
               if($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           }
           craft --src-dir ${{ github.workspace }} nextcloud-client
+          Get-ChildItem "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\build\nextcloud-client" -Recurse -Filter "CiJanCloud.exe" | Select-Object FullName, Length
           $bpDir = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client"
           $bp = "$bpDir\nextcloud-client.py"
           if (Test-Path $bp) {
@@ -106,6 +107,7 @@ jobs:
               if ($txt -notmatch '(?m)^import os\b') {
                   $txt = "import os`r`n" + $txt
               }
+              $txt = $txt -replace 'self\.blacklist_file\.append', '# self.blacklist_file.append'
               $txt = $txt -replace 'self\.displayName\s*=\s*["'']Nextcloud["'']', 'self.displayName = "CiJanCloud"'
               $txt = $txt -replace '(["'']productname["'']\s*:\s*["''])Nextcloud(["''])', '${1}CiJanCloud${2}'
               $txt = $txt -replace '(["'']company["'']\s*:\s*["''])Nextcloud([^"'']*["''])', '${1}CiJanCloud${2}'
@@ -114,15 +116,8 @@ jobs:
               $txt = $txt -replace '(["'']target["'']\s*:\s*["''])([^"'']*?)nextcloud\.exe(["''])', '${1}${2}CiJanCloud.exe${3}'
               Set-Content $bp $txt -Encoding UTF8
           }
-          foreach ($lst in @("$bpDir\blacklist.txt", "$bpDir\whitelist.txt")) {
-              if (Test-Path $lst) {
-                  $ltxt = Get-Content $lst -Raw
-                  $ltxt = $ltxt -replace 'nextcloud\.exe', 'CiJanCloud.exe'
-                  Set-Content $lst $ltxt -Encoding UTF8
-              }
-          }
-          if (Test-Path "$bpDir\whitelist.txt") {
-              Add-Content "$bpDir\whitelist.txt" "`r`nbin\\CiJanCloud\.exe" -Encoding UTF8
+          if (Test-Path "$bpDir\blacklist.txt") {
+              (Get-Content "$bpDir\blacklist.txt") | Where-Object { $_ -notmatch 'exe' } | Set-Content "$bpDir\blacklist.txt" -Encoding UTF8
           }
           craft --src-dir ${{ github.workspace }} --package nextcloud-client
 
