@@ -104,13 +104,26 @@ jobs:
           craft --src-dir ${{ github.workspace }} nextcloud-client
 
           $craftRoot = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}"
-          # Patch upstream craft-blueprints-nextcloud missing `import os`
-          $bpFile = "$craftRoot\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client\nextcloud-client.py"
+          # Patch upstream craft-blueprints-nextcloud missing `import os` and whitelist CiJanCloud.exe
+          $bpDir = "$craftRoot\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client"
+          $bpFile = "$bpDir\nextcloud-client.py"
           if (Test-Path $bpFile) {
               $bpContent = Get-Content $bpFile -Raw
               if ($bpContent -notmatch "(?m)^import os\b") {
                   Set-Content $bpFile -Value ("import os`r`n" + $bpContent) -Encoding UTF8
               }
+          }
+          foreach ($lst in @("$bpDir\whitelist.txt", "$bpDir\blacklist.txt")) {
+              if (Test-Path $lst) {
+                  $ltxt = (Get-Content $lst -Raw) -replace 'nextcloud\.exe', 'CiJanCloud.exe' -replace 'nextcloudcmd\.exe', 'CiJanCloudcmd.exe'
+                  Set-Content $lst $ltxt -Encoding UTF8
+              }
+          }
+          if (Test-Path "$bpDir\blacklist.txt") {
+              (Get-Content "$bpDir\blacklist.txt") | Where-Object { $_ -notmatch 'exe' } | Set-Content "$bpDir\blacklist.txt" -Encoding UTF8
+          }
+          if (Test-Path "$bpDir\whitelist.txt") {
+              Add-Content "$bpDir\whitelist.txt" "`r`nbin/CiJanCloud\.exe`r`nbin\\CiJanCloud\.exe`r`nbin/CiJanCloudcmd\.exe`r`nbin\\CiJanCloudcmd\.exe" -Encoding UTF8
           }
 
           craft --package --src-dir ${{ github.workspace }} nextcloud-client
@@ -139,16 +152,22 @@ jobs:
           & $sevenZip x $archivePkg.FullName "-o$stageDir" -y | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "7z extract failed." }
 
-          # Locate actual root containing bin\CiJanCloud.exe (handles optional top-level folder in archive)
+          # Locate actual root containing bin/ (handles optional top-level folder in archive)
           $pluginsDir = Join-Path $stageDir '$PLUGINSDIR'
           if (Test-Path $pluginsDir) { Remove-Item $pluginsDir -Recurse -Force }
+          if (-not (Test-Path (Join-Path $stageDir "bin"))) {
+              $foundBin = Get-ChildItem $stageDir -Recurse -Directory -Filter "bin" | Select-Object -First 1
+              if (-not $foundBin) { throw "bin directory not found in extracted package!" }
+              $stageDir = $foundBin.Parent.FullName
+          }
           $exeInStage = Join-Path $stageDir "bin\CiJanCloud.exe"
           if (-not (Test-Path $exeInStage)) {
-              $foundExe = Get-ChildItem $stageDir -Recurse -Filter "CiJanCloud.exe" | Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
-              if (-not $foundExe) { throw "CiJanCloud.exe not found in extracted package!" }
-              $stageDir = $foundExe.Directory.Parent.FullName
-              $exeInStage = $foundExe.FullName
+              Write-Host "CiJanCloud.exe missing from archive, copying from Craft image dir..."
+              $imgExes = Get-ChildItem "$craftRoot\build\nextcloud-client" -Recurse -Filter "CiJanCloud*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Directory.Name -eq "bin" }
+              if (-not $imgExes) { throw "CiJanCloud.exe not found in extracted package or Craft image!" }
+              $imgExes | Copy-Item -Destination (Join-Path $stageDir "bin") -Force
           }
+          if (-not (Test-Path $exeInStage)) { throw "CiJanCloud.exe not found in stage/bin!" }
           Write-Host "Verified CiJanCloud.exe:" (Get-Item $exeInStage).Length "bytes (root: $stageDir)"
 
           # Remove unrelated dev/tool .exe files from bin/
