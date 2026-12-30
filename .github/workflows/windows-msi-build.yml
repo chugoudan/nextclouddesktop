@@ -102,9 +102,19 @@ jobs:
               if($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           }
           craft --src-dir ${{ github.workspace }} nextcloud-client
-          craft --package --src-dir ${{ github.workspace }} nextcloud-client
 
           $craftRoot = "${{ github.workspace }}\${{ env.CRAFT_TARGET }}"
+          # Patch upstream craft-blueprints-nextcloud missing `import os`
+          $bpFile = "$craftRoot\etc\blueprints\locations\craft-blueprints-nextcloud\nextcloud-client\nextcloud-client.py"
+          if (Test-Path $bpFile) {
+              $bpContent = Get-Content $bpFile -Raw
+              if ($bpContent -notmatch "(?m)^import os\b") {
+                  Set-Content $bpFile -Value ("import os`r`n" + $bpContent) -Encoding UTF8
+              }
+          }
+
+          craft --package --src-dir ${{ github.workspace }} nextcloud-client
+
           $archivePkg = Get-ChildItem "$craftRoot\build\nextcloud-client\archive" -Recurse -Filter "*.7z" | Select-Object -First 1
           if (-not $archivePkg) { throw "No Craft archive *.7z package found." }
 
